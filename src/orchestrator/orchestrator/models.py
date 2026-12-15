@@ -60,24 +60,31 @@ class Item(BaseModel):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Item):
             return NotImplemented
-        return (
-            self.item_id == other.item_id
-            and self.name == other.name
-            and self.category_name == other.category_name
-            and set(self.modifiers) == set(other.modifiers)
-        )
+        return self._is_same_item(other)
 
     def __hash__(self) -> int:
         return hash(
-            (self.item_id, self.name, self.category_name, frozenset(self.modifiers))
+            (
+                self.item_id,
+                self.name,
+                self.category_name,
+                self.size,
+                frozenset(self.modifiers),
+            )
         )
 
     def _is_same_item(self, other: "Item") -> bool:
-        """Check if this is the same item configuration (for ordering/addition)."""
+        """Check if this is the same item configuration (for ordering/addition).
+
+        Two lines are the same item when id, name, category, size and the set
+        of modifiers all match. Quantity is not part of identity: it is what
+        gets merged.
+        """
         return (
             self.item_id == other.item_id
             and self.name == other.name
             and self.category_name == other.category_name
+            and self.size == other.size
             and set(self.modifiers) == set(other.modifiers)
         )
 
@@ -124,7 +131,7 @@ class Order(BaseModel):
         """Add an Item to this Order, merging quantities for duplicate items.
 
         Usage: updated_order = order + new_item
-        If the item (same id/name/category/modifiers) already exists in the
+        If the item (same id/name/category/size/modifiers) already exists in the
         order, quantities are merged via Item.__add__. Otherwise, the item
         is appended.
         """

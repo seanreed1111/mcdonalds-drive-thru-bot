@@ -1,3 +1,4 @@
+<!-- modified: 2026-12-15 -->
 # ADR-004: Operator Overloading on Pydantic Domain Models
 
 **Status:** Accepted
@@ -10,7 +11,7 @@
 
 The ordering system needs to support:
 - Adding items to an order
-- Merging duplicate items (same item with same modifiers should combine quantities, not create separate entries)
+- Merging duplicate items (same item with the same size and modifiers should combine quantities, not create separate entries)
 - Comparing items for equality based on business identity (not Python object identity)
 
 These operations happen in the `update_order` node when processing tool results. The question is how to express these operations in code.
@@ -68,20 +69,26 @@ def __add__(self, other: object) -> "Item":
 ### `Item.__eq__` — Business identity, not object identity
 
 ```python
-# models.py:60-68
+# models.py:60-89
 
 def __eq__(self, other: object) -> bool:
     if not isinstance(other, Item):
         return NotImplemented
+    return self._is_same_item(other)
+
+def _is_same_item(self, other: "Item") -> bool:
     return (
         self.item_id == other.item_id
         and self.name == other.name
         and self.category_name == other.category_name
+        and self.size == other.size
         and set(self.modifiers) == set(other.modifiers)  # Order-independent
     )
 ```
 
-Two items are "the same" when they share `item_id`, `name`, `category_name`, and the same set of `modifiers`. Size and quantity do not affect equality — an Egg McMuffin (small, qty 1) and an Egg McMuffin (small, qty 3) are the "same item" and should merge.
+Two items are "the same" when they share `item_id`, `name`, `category_name`, `size`, and the same set of `modifiers`. Quantity does not affect equality — an Egg McMuffin (small, qty 1) and an Egg McMuffin (small, qty 3) are the "same item" and should merge. A small coffee and a large coffee are different lines.
+
+**Amendment (2026-12-15):** size was originally left out of identity, so ordering a small coffee and then a large coffee merged into "2x Coffee (small)". Size is now part of `__eq__`, `__hash__` and `_is_same_item`. This was a clean break with no switch back to the old behavior.
 
 ### Auto-size via model validator
 
@@ -118,7 +125,7 @@ current_order = current_order + new_item
 - Natural, readable syntax: `order + item` reads like English
 - Immutable semantics: `__add__` returns new objects, never mutates — critical for LangGraph state management which tracks changes through returned values
 - Business equality (`__eq__`) and hashability (`__hash__`) enable set operations on modifiers and correct deduplication
-- `_is_same_item()` helper consolidates the identity check used by `__eq__`, `__add__`, and comparison operators
+- `_is_same_item()` helper is the single identity check used by `__eq__`, `__add__`, and comparison operators; `__hash__` hashes the same fields
 
 **Tradeoffs:**
 - Operator overloading can be surprising to developers unfamiliar with the pattern
