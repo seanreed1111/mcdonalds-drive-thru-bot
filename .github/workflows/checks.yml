@@ -1,0 +1,117 @@
+# Runs ruff, ty, pytest, git-secrets, zizmor and code-health on every pull request and push to master.
+# Based on the ci-checks template in seanreed1111/claude-plugins-for-python-devs.
+# Actions are pinned to full commit SHAs, with the release in a comment. Update pins on purpose, not by tag.
+# Live evals (paid model calls, secrets) are deliberately not run here.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  ruff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ruff check
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version-file: uv.lock # same ruff as `uv run ruff`
+          args: check --output-format=github
+      - name: ruff format --check
+        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
+        with:
+          version-file: uv.lock
+          args: format --check
+
+  ty:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+      - name: Install locked dependencies
+        run: uv sync --locked --all-packages
+      # Reports ty's findings as annotations without failing, until plan task 3
+      # fixes them and makes ty a gate (drop --exit-zero then).
+      - name: ty check
+        run: uv run ty check --output-format=github --exit-zero
+
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: ${{ matrix.python-version }}
+      - name: Install locked dependencies
+        run: uv sync --locked --all-packages
+      - name: pytest (offline tests, no model calls)
+        run: uv run --package orchestrator pytest tests
+
+  git-secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for --scan-history
+          persist-credentials: false
+      - name: Install git-secrets 1.3.0
+        run: |
+          git clone --quiet https://github.com/awslabs/git-secrets.git "$RUNNER_TEMP/git-secrets"
+          git -C "$RUNNER_TEMP/git-secrets" checkout --quiet ad82d68ee924906a0401dfd48de5057731a9bc84 # 1.3.0
+          sudo make -C "$RUNNER_TEMP/git-secrets" install
+      - name: Register patterns
+        run: ./scripts/git-secrets-setup.sh
+      - name: Scan tracked files
+        run: git secrets --scan
+      - name: Scan history
+        run: git secrets --scan-history
+
+  # zizmor audits every workflow in .github/workflows for risky patterns: pull_request_target,
+  # template injection, unpinned actions, credentials left by checkout, broad permissions.
+  # Any finding fails the job. advanced-security: false keeps results in the log and as
+  # annotations, so the job needs no write permission for code scanning.
+  zizmor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: "1.33.1"
+          advanced-security: false
+          annotations: true
+
+  # code-health scores the Python files each push or pull request changed, before and after, and reports
+  # what got worse in the job summary and as annotations. Warn mode never fails the job;
+  # CODEHEALTH_GATE_IS_FAIL: "true" fails it when a file's health drops.
+  code-health:
+    runs-on: ubuntu-latest
+    env:
+      CODEHEALTH_GATE_IS_FAIL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the delta compares with an earlier commit
+          persist-credentials: false
+      - name: code-health delta
+        uses: seanreed1111/claude-plugins-for-python-devs/plugins/code-health/action@5ea14b244230a7e666479d549eaa1e4d76030d7d
