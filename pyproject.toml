@@ -31,6 +31,9 @@ blog = [
 line-length = 88
 indent-width = 4
 target-version = "py312"
+# Lint and format Python files only. Code blocks in the docs are illustrative
+# excerpts, so ruff 0.17's markdown formatting is turned off for them.
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
